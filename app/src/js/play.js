@@ -9,6 +9,9 @@ import { PANELS, CUE_SWEEP_MS, cueMs } from '../shared/stage.js';
 import { $, RM, injectSprite, mascot, demoBadge, cleanName, firstName, wait, mulberry32 } from './common.js';
 import { GAME_MODULES } from './games/index.js';
 
+// Video channel this panel follows (?canal=<id>, set once per screen); none = the plain game panels ('juegos').
+const CANAL = new URLSearchParams(location.search).get('canal') || undefined;
+
 gsap.registerPlugin(SplitText);
 injectSprite();
 demoBadge();
@@ -392,7 +395,7 @@ async function pick(id) {
       || queue.items().some((i) => i.kind === 'attempt' && i.guestId === guestId);
     if (local) d = offline(local.guestId);
     else {
-      try { d = await startAttempt(session, id); bumpCount(roster, playerId, id); saveRoster(); }
+      try { d = await startAttempt(session, id, CANAL); bumpCount(roster, playerId, id); saveRoster(); }
       catch (e) { if (!down(e) || !roster) throw e; d = offline(playerId); } // server dropped mid-session
     }
     if (myGid !== gid) return;
@@ -413,7 +416,7 @@ let clockOffset = 0; // server clock - local clock from the last poll (half the 
 function poll() {
   if (inflight) return inflight;
   const t0 = Date.now();
-  return (inflight = live({ screenId: screenId(), game: gameId || 'menu', session: session || undefined })
+  return (inflight = live({ screenId: screenId(), game: gameId || 'menu', session: session || undefined, canal: CANAL })
     .then((s) => { if (s.serverNow) clockOffset = s.serverNow - (t0 + Date.now()) / 2; liveState = s; netOk = true; showNet(); if (queue.items().length) flusher.kick(); if (current === 'menu') renderMenu(); applyOverlays(); scheduleCue(s); },
       () => { if (netOk) { netOk = false; if (current === 'menu') renderMenu(); } showNet(); }) // keep last good state
     .finally(() => { inflight = null; }));

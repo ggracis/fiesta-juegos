@@ -14,7 +14,7 @@ const seen = {};
 const changed = (k, v) => { const j = JSON.stringify(v); return seen[k] !== j && ((seen[k] = j), true); };
 
 const ERRORS = {
-  wrong_password: 'Contraseña incorrecta.', rate_limited: 'Demasiados intentos. Esperá un minuto.', unknown_video: 'Ese video ya no está en la lista. Recargá la página.',
+  wrong_password: 'Contraseña incorrecta.', rate_limited: 'Demasiados intentos. Esperá un minuto.', unknown_video: 'Ese video ya no está en la lista. Recargá la página.', unknown_channel: 'Ese canal ya no existe. Recargá la página.', channel_exists: 'Ya hay un canal con ese nombre.',
   admin_disabled: 'El panel no está habilitado en el servidor.', network: 'Sin conexión con el servidor.',
   not_registered: 'Ese invitado todavía no confirmó su asistencia.', no_candidates: 'No quedan invitados acreditados para sortear.',
   unknown_game: 'Juego desconocido.', not_found: 'No encontrado.', csv_required: 'Seleccioná un archivo .xlsx o .csv.',
@@ -104,7 +104,7 @@ async function refresh() {
 function renderStrip() {
   if (!S?.settings) return;
   const { settings: st, prizes: p } = S;
-  const video = S.panelVideo?.on && S.panelVideo.files.length;
+  const video = Object.values(S.channels ?? {}).some((c) => c.on && c.files.length); // any panel channel playing videos
   $('strip').textContent = `Pausa: ${st.paused ? 'sí' : 'no'} · Modo video: ${video ? 'sí' : 'no'} · Modo sorteo: ${st.raffleMode ? 'sí' : 'no'} · LED: ${ST ? SCENE_LABELS[ST.scene] : '—'} · Premios: quedan ${p.left}`;
   $('strip').className = 'strip' + (p.left <= 0 ? ' bad' : st.paused || video || p.left <= 5 ? ' warn' : '');
 }
@@ -164,10 +164,20 @@ async function uploadVideo(input, bar, msg, btn, opts, onDone) {
 }
 
 // Game panels' video mode: list with order, loop choice and remove; every change is one PUT that returns the new state.
-const savePanelVideo = (patch) => run(() => api.adminPanelVideo(patch)).then((r) => { if (r) { S.panelVideo = r; renderPanelVideo(); renderStrip(); } return r; });
+let pvCh = 'juegos'; // channel shown in the card
+const channelUrl = (id) => new URL('play.html' + (id === 'juegos' ? '' : '?canal=' + id), location.href).href;
+const savePanelVideo = (patch) => run(() => api.adminPanelVideo({ channel: pvCh, ...patch })).then((r) => { if (r) { S.channels[pvCh] = r; renderPanelVideo(); renderStrip(); } return r; });
 function renderPanelVideo() {
-  const pv = S.panelVideo;
-  if (!pv || !changed('pv', pv)) return;
+  const all = S.channels;
+  if (!all || !changed('pv', [pvCh, all])) return;
+  if (!all[pvCh]) pvCh = 'juegos';
+  const pv = all[pvCh], games = pvCh === 'juegos';
+  const sel = $('pv-ch'); clear(sel);
+  for (const [id, c] of Object.entries(all)) sel.append(h('option', { value: id, selected: id === pvCh }, c.name + (c.on && c.files.length ? ' · videos' : ' · juegos')));
+  $('pv-ch-del').hidden = games;
+  $('pv-url').textContent = `Pantallas de este canal: ${channelUrl(pvCh)}`;
+  $('pv-on-label').textContent = games ? 'Modo video: las pantallas de juegos pasan los videos y no se puede jugar'
+    : 'Mostrar videos (apagado: estas pantallas muestran los juegos)';
   $('pv-on').checked = pv.on;
   for (const r of document.querySelectorAll('input[name="pv-mode"]')) r.checked = r.value === pv.mode;
   const list = $('pv-list'), files = pv.files.map((f) => f.file);
@@ -178,13 +188,41 @@ function renderPanelVideo() {
     const up = h('button', { className: 'b', type: 'button', title: 'Subir', disabled: i === 0 }, '▲'); up.onclick = () => move(-1);
     const down = h('button', { className: 'b', type: 'button', title: 'Bajar', disabled: i === files.length - 1 }, '▼'); down.onclick = () => move(1);
     const del = h('button', { className: 'b', type: 'button' }, 'Quitar');
-    del.onclick = () => { if (confirm(`¿Quitar «${f.name}»? Se borra el archivo del servidor.`)) savePanelVideo({ files: files.filter((x) => x !== f.file) }); };
+    del.onclick = () => { if (confirm(`¿Quitar «${f.name}»? Si ningún otro canal lo usa, se borra el archivo del servidor.`)) savePanelVideo({ files: files.filter((x) => x !== f.file) }); };
     const pick = h('input', { type: 'radio', name: 'pv-current', checked: f.file === pv.current, disabled: pv.mode !== 'loop', title: 'Usar este video en el loop' });
     pick.onchange = () => savePanelVideo({ current: f.file });
     const watch = h('a', { href: new URL(f.file, location.href).href, target: '_blank', rel: 'noopener' }, 'Ver');
     list.append(h('li', {}, h('label', { className: 'pv-pick' }, pick, h('span', {}, f.name)), watch, up, down, del));
   });
 }
+
+// Card handlers, bound once at load (the card lives in the Paneles tab, not in the stage setup).
+$('pv-on').onchange = (e) => {
+  const on = e.target.checked, pv = S.channels[pvCh];
+  if (on && !pv.files.length) { e.target.checked = false; return toast('Primero subí al menos un video a este canal.', true); }
+  const ask = pvCh === 'juegos' ? '¿Pasar los videos en las pantallas de juegos? Nadie va a poder jugar hasta que lo apagues.'
+    : on ? `¿Pasar los videos en las pantallas del canal «${pv.name}»?` : `¿Mostrar los juegos en las pantallas del canal «${pv.name}»?`;
+  if (on || pvCh !== 'juegos') { if (!confirm(ask)) { e.target.checked = !on; return; } }
+  savePanelVideo({ on }).then((r) => { if (!r) { seen.pv = ''; renderPanelVideo(); } });
+};
+$('pv-ch').onchange = (e) => { pvCh = e.target.value; renderPanelVideo(); };
+$('pv-ch-add').onclick = async () => {
+  const name = (prompt('Nombre del canal nuevo (por ejemplo: Red carpet):') ?? '').trim();
+  if (!name) return;
+  const id = name.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 30);
+  if (!id) return toast('Usá letras o números en el nombre.', true);
+  const r = await run(() => api.adminAddChannel({ id, name }));
+  if (r) { S.channels = r; pvCh = id; seen.pv = ''; renderPanelVideo(); toast(`Canal creado. Abrí sus pantallas en ${channelUrl(id)}`); }
+};
+$('pv-ch-del').onclick = async () => {
+  const c = S.channels[pvCh];
+  if (!confirm(`¿Borrar el canal «${c.name}» y sus videos? Sus pantallas pasan a mostrar los juegos.`)) return;
+  const r = await run(() => api.adminDeleteChannel(pvCh));
+  if (r) { S.channels = r; pvCh = 'juegos'; seen.pv = ''; renderPanelVideo(); renderStrip(); toast('Canal borrado'); }
+};
+for (const r of document.querySelectorAll('input[name="pv-mode"]')) r.onchange = () => savePanelVideo({ mode: r.value });
+$('pv-upload').onclick = () => uploadVideo($('pv-file'), $('pv-progress'), $('pv-msg'), $('pv-upload'), { target: 'panel', channel: pvCh, name: $('pv-name').value.trim() },
+  () => { $('pv-name').value = ''; refresh().then(() => { seen.pv = ''; renderPanelVideo(); }); return 'Video subido y agregado a la lista.'; });
 
 function renderLive() {
   const { settings, games, screens } = S;
@@ -212,7 +250,7 @@ function renderLive() {
   const body = $('screens'); clear(body);
   const now = Date.now();
   for (const s of screens) {
-    body.append(h('tr', {}, h('td', {}, s.id.slice(0, 8)), h('td', {}, s.game),
+    body.append(h('tr', {}, h('td', {}, s.id.slice(0, 8)), h('td', {}, S.channels?.[s.channel]?.name ?? `${s.channel} (no existe)`), h('td', {}, s.game),
       h('td', {}, `hace ${Math.max(0, Math.round((now - s.lastSeen) / 1000))} s`),
       h('td', {}, h('span', { className: 'dot' + (s.online ? ' on' : '') }), s.online ? 'En línea' : 'Sin señal')));
   }
@@ -764,15 +802,6 @@ function initStage() {
     if (ambient.some((x) => x.length > 80)) return toast('Cada frase puede tener hasta 80 caracteres.', true);
     if (await run(() => api.adminSetStage({ ambient }))) { toast('Frases guardadas'); $('st-ambient').value = ambient.join('\n'); loadStage(); }
   };
-  $('pv-on').onchange = (e) => {
-    const on = e.target.checked;
-    if (on && !S.panelVideo.files.length) { e.target.checked = false; return toast('Primero subí al menos un video.', true); }
-    if (on && !confirm('¿Pasar los videos en las pantallas de juegos? Nadie va a poder jugar hasta que lo apagues.')) { e.target.checked = false; return; }
-    savePanelVideo({ on }).then((r) => { if (!r) { seen.pv = ''; renderPanelVideo(); } });
-  };
-  for (const r of document.querySelectorAll('input[name="pv-mode"]')) r.onchange = () => savePanelVideo({ mode: r.value });
-  $('pv-upload').onclick = () => uploadVideo($('pv-file'), $('pv-progress'), $('pv-msg'), $('pv-upload'), { target: 'panel', name: $('pv-name').value.trim() },
-    () => { $('pv-name').value = ''; refresh().then(() => { seen.pv = ''; renderPanelVideo(); }); return 'Video subido y agregado a la lista.'; });
   $('st-upload').onclick = () => uploadVideo($('st-file'), $('st-progress'), $('st-upload-msg'), $('st-upload'), {},
     (r) => { $('st-video').value = r.video; loadStage(); return 'Video subido y puesto en la escena de video.'; });
   $('st-save').onclick = async () => {

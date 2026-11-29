@@ -113,9 +113,9 @@ export function registerAdmin(app: FastifyInstance, db: DatabaseSync, state: Sta
     const count = (col: string) => (db.prepare(`SELECT COUNT(*) AS n FROM registration WHERE ${col} IS NOT NULL`).get() as { n: number }).n;
     const won = count('prize_won_at');
     const now = Date.now();
-    const screens = (db.prepare('SELECT id, game, last_seen FROM screen ORDER BY last_seen DESC LIMIT 100').all() as { id: string; game: string; last_seen: number }[])
-      .map((s) => ({ id: s.id, game: s.game, lastSeen: s.last_seen, online: now - s.last_seen <= ONLINE_MS }));
-    return { settings, panelVideo: state.panelVideo(), games: state.allGames(), screens, pendingVerifications, prizes: { stock: settings.prizeStock, won, delivered: count('prize_delivered_at'), left: settings.prizeStock - won } };
+    const screens = (db.prepare('SELECT id, game, channel, last_seen FROM screen ORDER BY last_seen DESC LIMIT 100').all() as { id: string; game: string; channel: string; last_seen: number }[])
+      .map((s) => ({ id: s.id, game: s.game, channel: s.channel, lastSeen: s.last_seen, online: now - s.last_seen <= ONLINE_MS }));
+    return { settings, channels: state.channels(), games: state.allGames(), screens, pendingVerifications, prizes: { stock: settings.prizeStock, won, delivered: count('prize_delivered_at'), left: settings.prizeStock - won } };
   });
 
   app.put('/api/admin/settings', {
@@ -713,10 +713,12 @@ export function registerAdmin(app: FastifyInstance, db: DatabaseSync, state: Sta
   // Stage video upload: the raw MP4 is the body (video/mp4), streamed to data/media and served at /media/. The stage video points at it right away.
   const MAX_MEDIA = 500 * 1024 * 1024;
   app.addContentTypeParser('video/mp4', (_req, payload, done) => done(null, payload));
-  // ?target=panel: a video for the game panels' video mode (kept in a list, named by `name`) instead of the stage video.
+  // ?target=panel&channel=<id>: a video for that panel channel's list (named by `name`) instead of the stage video.
   app.post('/api/admin/media', { ...admin, bodyLimit: MAX_MEDIA, schema: { querystring: { type: 'object', additionalProperties: false, properties: {
-    target: { enum: ['stage', 'panel'] }, name: { type: 'string', maxLength: 120 } } } } }, async (req, reply) => {
+    target: { enum: ['stage', 'panel'] }, channel: { type: 'string', maxLength: 30 }, name: { type: 'string', maxLength: 120 } } } } }, async (req, reply) => {
     const bad = (code: number, error: string) => reply.code(code).header('connection', 'close').send({ error });
+    const q = req.query as { target?: string; channel?: string; name?: string }, chId = q.channel ?? 'juegos';
+    if (q.target === 'panel' && !state.channels()[chId]) return bad(400, 'unknown_channel'); // checked before the upload is streamed
     const body = req.body as Readable | undefined;
     if (!/^video\/mp4\b/i.test(req.headers['content-type'] ?? '')) return bad(415, 'mp4_required'); // Fastify's built-in text/plain parser also lands here
     if (typeof body?.pipe !== 'function') return bad(400, 'invalid_mp4');
@@ -738,32 +740,57 @@ export function registerAdmin(app: FastifyInstance, db: DatabaseSync, state: Sta
     if (notMp4 || head.length < 12) { rmSync(tmp, { force: true }); return bad(400, 'invalid_mp4'); }
     renameSync(tmp, join(MEDIA_DIR, name));
     const video = 'media/' + name;
-    const q = req.query as { target?: string; name?: string };
     state.tx(() => {
       if (q.target === 'panel') {
-        const pv = state.panelVideo();
-        state.setSetting('panelVideo', { ...pv, current: pv.current ?? video, files: [...pv.files, { file: video, name: (q.name ?? '').trim() || name }] });
+        const all = state.channels(), c = all[chId];
+        state.setSetting('channels', { ...all, [chId]: { ...c, current: c.current ?? video, files: [...c.files, { file: video, name: (q.name ?? '').trim() || name }] } });
       } else state.setSetting('stage', { ...state.stage(), video, at: Date.now() });
-      audit(roleIn(req), 'media_upload', { file: name, size, target: q.target ?? 'stage' });
+      audit(roleIn(req), 'media_upload', { file: name, size, target: q.target ?? 'stage', ...(q.target === 'panel' ? { channel: chId } : {}) });
     });
     return { video, size };
   });
-  // Panel video mode: on/off, loop one video or play the list, reorder/rename/remove (a removed file is deleted unless the stage uses it).
+  // A video file is deleted once no channel and not the stage use it.
+  const dropUnused = (files: string[]) => {
+    const used = new Set([state.stage().video, ...Object.values(state.channels()).flatMap((c) => c.files.map((f) => f.file))]);
+    for (const f of files) if (!used.has(f)) rmSync(join(MEDIA_DIR, f.replace(/^media\//, '')), { force: true });
+  };
+  // Panel channels: 'juegos' (the plain game panels) always exists; others are made for screens opened with ?canal=<id>.
+  app.post('/api/admin/channels', { ...admin, schema: { body: { type: 'object', additionalProperties: false, required: ['id', 'name'], properties: {
+    id: { type: 'string', pattern: '^[a-z0-9-]{1,30}$' }, name: { type: 'string', minLength: 1, maxLength: 60 } } } } }, async (req, reply) => {
+    const { id, name } = req.body as { id: string; name: string }, all = state.channels();
+    if (all[id]) return reply.code(409).send({ error: 'channel_exists' });
+    const next = { ...all, [id]: { name: name.trim() || id, on: true, mode: 'loop' as const, current: null, files: [] } }; // a new channel shows its videos as soon as it has one
+    state.tx(() => { state.setSetting('channels', next); audit(roleIn(req), 'channel_add', { id, name }); });
+    return next;
+  });
+  app.delete('/api/admin/channels/:id', admin, async (req, reply) => {
+    const { id } = req.params as { id: string }, all = state.channels();
+    if (id === 'juegos') return reply.code(400).send({ error: 'channel_required' });
+    if (!all[id]) return reply.code(404).send({ error: 'unknown_channel' });
+    const { [id]: gone, ...rest } = all;
+    state.tx(() => { state.setSetting('channels', rest); audit(roleIn(req), 'channel_delete', { id }); });
+    dropUnused(gone.files.map((f) => f.file));
+    return rest;
+  });
+  // One channel: on/off, loop one video or play the list, rename, reorder/rename/remove videos.
   app.put('/api/admin/panel-video', { ...admin, schema: { body: { type: 'object', additionalProperties: false, minProperties: 1, properties: {
+    channel: { type: 'string', maxLength: 30 }, label: { type: 'string', minLength: 1, maxLength: 60 },
     on: { type: 'boolean' }, mode: { enum: ['loop', 'playlist'] }, current: { type: 'string', maxLength: 200 },
     files: { type: 'array', maxItems: 50, items: { anyOf: [{ type: 'string', maxLength: 200 }, { type: 'object', additionalProperties: false, required: ['file'], properties: {
       file: { type: 'string', maxLength: 200 }, name: { type: 'string', maxLength: 120 } } }] } } } } } }, async (req, reply) => {
-    const p = req.body as { on?: boolean; mode?: 'loop' | 'playlist'; current?: string; files?: (string | { file: string; name?: string })[] };
-    const pv = state.panelVideo(), known = new Map(pv.files.map((f) => [f.file, f]));
+    const p = req.body as { channel?: string; label?: string; on?: boolean; mode?: 'loop' | 'playlist'; current?: string; files?: (string | { file: string; name?: string })[] };
+    const chId = p.channel ?? 'juegos', all = state.channels(), pv = all[chId];
+    if (!pv) return reply.code(400).send({ error: 'unknown_channel' });
+    const known = new Map(pv.files.map((f) => [f.file, f]));
     const files = p.files ? p.files.map((x) => typeof x === 'string' ? { file: x } : x) : pv.files;
     if (files.some((f) => !known.has(f.file))) return reply.code(400).send({ error: 'unknown_video' });
-    const next = { ...pv, ...(p.on !== undefined ? { on: p.on } : {}), ...(p.mode ? { mode: p.mode } : {}),
+    const next = { ...pv, ...(p.label ? { name: p.label.trim() } : {}), ...(p.on !== undefined ? { on: p.on } : {}), ...(p.mode ? { mode: p.mode } : {}),
       files: files.map((f) => ({ file: f.file, name: (f as { name?: string }).name?.trim() || known.get(f.file)!.name })) };
     if (p.current !== undefined && !next.files.some((f) => f.file === p.current)) return reply.code(400).send({ error: 'unknown_video' });
     next.current = p.current ?? (next.files.some((f) => f.file === pv.current) ? pv.current : next.files[0]?.file ?? null);
-    const gone = pv.files.filter((f) => !next.files.some((n) => n.file === f.file) && f.file !== state.stage().video);
-    state.tx(() => { state.setSetting('panelVideo', next); audit(roleIn(req), 'panel_video', { ...p, removed: gone.map((f) => f.file) }); });
-    for (const f of gone) rmSync(join(MEDIA_DIR, f.file.replace(/^media\//, '')), { force: true });
+    const gone = pv.files.map((f) => f.file).filter((f) => !next.files.some((n) => n.file === f));
+    state.tx(() => { state.setSetting('channels', { ...all, [chId]: next }); audit(roleIn(req), 'panel_video', { ...p, removed: gone }); });
+    dropUnused(gone);
     return next;
   });
   // Speaker photo upload: raw JPEG/PNG/WebP body (up to 8 MB), stored next to the videos. Unlike the video it does not touch the stage.

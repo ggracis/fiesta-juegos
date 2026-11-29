@@ -21,10 +21,15 @@ export function makeState(db: DatabaseSync) {
     raffleShowSeconds: Number(getSetting('raffleShowSeconds')) || 15,
     raffleMode: !!getSetting('raffleMode'),
   });
-  // Videos for the 16:9 game panels. While `on`, panels show them full screen and nobody can start a game.
-  type PanelVideo = { on: boolean; mode: 'loop' | 'playlist'; current: string | null; files: { file: string; name: string }[] };
-  const panelVideo = (): PanelVideo => ({ on: false, mode: 'loop', current: null, files: [], ...getSetting('panelVideo') });
-  const videoMode = () => { const v = panelVideo(); return v.on && v.files.length > 0; };
+  // Video channels for the 16:9 panels. A panel opened with ?canal=<id> follows that channel (no param: 'juegos').
+  // `on` + videos: the panel plays them (one in a loop or the list) and nobody can start a game there; off: it shows the games.
+  type Channel = { name: string; on: boolean; mode: 'loop' | 'playlist'; current: string | null; files: { file: string; name: string }[] };
+  const GAMES_CHANNEL: Channel = { name: 'Juegos', on: false, mode: 'loop', current: null, files: [] };
+  const channels = (): Record<string, Channel> => {
+    const c = getSetting('channels') as Record<string, Channel> | undefined;
+    return c ?? { juegos: { ...GAMES_CHANNEL, ...getSetting('panelVideo') } }; // panelVideo: the single list before channels
+  };
+  const videoMode = (id = 'juegos') => { const c = channels()[id]; return !!c && c.on && c.files.length > 0; };
   // Round games are only ready with enough content to build rounds (same minimum as buildRounds),
   // so an empty bank never shows the game on a panel or burns an attempt.
   const hasContent = (id: string) =>
@@ -69,6 +74,6 @@ export function makeState(db: DatabaseSync) {
     db.exec('BEGIN IMMEDIATE');
     try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; }
   };
-  return { tx, getSetting, setSetting, settings, stage, stageView, gameConfig, allGames, checkinView, panelVideo, videoMode };
+  return { tx, getSetting, setSetting, settings, stage, stageView, gameConfig, allGames, checkinView, channels, videoMode };
 }
 export type State = ReturnType<typeof makeState>;

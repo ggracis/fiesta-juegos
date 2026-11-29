@@ -123,8 +123,11 @@
         <label for="trans-text">Texto del mensaje</label>
         <div class="row"><input id="trans-text" maxlength="200"><button class="b" id="trans-save" type="button">Guardar</button></div>
       </div>
-      <div class="card"><h2>Videos en las pantallas de juegos</h2>
-        <label class="sw"><input type="checkbox" id="pv-on"> <span>Modo video: las pantallas de juegos pasan los videos y no se puede jugar</span></label>
+      <div class="card"><h2>Videos en las pantallas</h2>
+        <div class="row"><label for="pv-ch">Canal</label><select id="pv-ch"></select>
+          <button class="b" id="pv-ch-add" type="button">Nuevo canal</button><button class="b" id="pv-ch-del" type="button">Borrar canal</button></div>
+        <p class="muted" id="pv-url"></p>
+        <label class="sw"><input type="checkbox" id="pv-on"> <span id="pv-on-label">Modo video</span></label>
         <div class="row">
           <label class="sw"><input type="radio" name="pv-mode" value="loop"> <span>Un video en loop</span></label>
           <label class="sw"><input type="radio" name="pv-mode" value="playlist"> <span>Todos en orden (playlist)</span></label>
@@ -134,11 +137,11 @@
         <div class="row"><input type="file" id="pv-file" accept="video/mp4"><input id="pv-name" maxlength="120" placeholder="Nombre (opcional)"><button class="b primary" id="pv-upload" type="button">Subir video</button></div>
         <progress id="pv-progress" max="100" value="0" hidden></progress>
         <p class="muted" id="pv-msg" aria-live="polite"></p>
-        <p class="muted">Los videos se pasan sin sonido. Si hay alguien jugando, termina su partida antes de que arranque el video.</p>
+        <p class="muted">Los videos se pasan sin sonido. Si hay alguien jugando, termina su partida antes de que arranque el video. Con el interruptor apagado, las pantallas de ese canal muestran los juegos.</p>
       </div>
       <div class="card"><h2>Juegos activos</h2><div id="live-games"></div><p class="muted" id="left-note"></p></div>
       <div class="card"><h2>Pantallas</h2>
-        <div class="scroll"><table><thead><tr><th>Pantalla</th><th>Juego</th><th>Visto</th><th>Estado</th></tr></thead><tbody id="screens"></tbody></table></div>
+        <div class="scroll"><table><thead><tr><th>Pantalla</th><th>Canal</th><th>Juego</th><th>Visto</th><th>Estado</th></tr></thead><tbody id="screens"></tbody></table></div>
         <p class="muted" id="screens-empty" hidden>Ninguna pantalla conectada todavía.</p>
       </div>
     </section>

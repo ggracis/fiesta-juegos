@@ -39,12 +39,12 @@ export const lookup = (name) => call('api/lookup', { name });
 export const register = (name, email, dietary) => call('api/register', { name, email, dietary }); // undefined keys are dropped (name_only has no email)
 export const ticket = (token) => notFound(call('api/ticket/' + e(token)));
 export const login = (pin, screenId) => call('api/login', { pin, screenId });
-export const startAttempt = (session, game) => call('api/attempts', { session, game });
+export const startAttempt = (session, game, canal) => call('api/attempts', canal ? { session, game, canal } : { session, game });
 export const finishAttempt = (id, score, durationMs) => call(`api/attempts/${encodeURIComponent(id)}/result`, { score, durationMs });
 export const rounds = (id, session) => call(`api/attempts/${e(id)}/rounds?session=${e(session)}`);
 export const answer = (id, session, index, choice, ms) => call(`api/attempts/${e(id)}/answer`, { session, index, choice, ms });
-export function live({ screenId, game, session } = {}) {
-  const qs = new URLSearchParams(Object.entries({ screenId, game, session }).filter(([, v]) => v)).toString();
+export function live({ screenId, game, session, canal } = {}) {
+  const qs = new URLSearchParams(Object.entries({ screenId, game, session, canal }).filter(([, v]) => v)).toString();
   return call('api/live' + (qs ? '?' + qs : ''));
 }
 export const checkinInfo = (token) => notFound(call('api/checkin/' + e(token)));
@@ -56,6 +56,8 @@ export const adminMe = () => call('api/admin/me');
 export const adminState = () => call('api/admin/state');
 export const adminSettings = (patch) => call('api/admin/settings', patch, 'PUT');
 export const adminPanelVideo = (patch) => call('api/admin/panel-video', patch, 'PUT');
+export const adminAddChannel = (body) => call('api/admin/channels', body);
+export const adminDeleteChannel = (id) => call('api/admin/channels/' + encodeURIComponent(id), undefined, 'DELETE');
 export const adminGame = (id, patch) => call('api/admin/games/' + e(id), patch, 'PUT');
 export const adminContent = (kind) => call('api/admin/content/' + e(kind));
 export const adminImportContent = (kind, csvText) => call(`api/admin/content/${e(kind)}/import`, csvText);

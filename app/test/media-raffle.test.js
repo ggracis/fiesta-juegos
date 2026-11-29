@@ -143,7 +143,7 @@ test('panel videos: upload several, loop one or play all, video mode blocks play
   const stageBefore = (await live(app)).stage.video;
   const a = (await up('Institucional')).json(), b = (await up('Clientes')).json();
   assert.equal((await live(app)).stage.video, stageBefore); // a panel video never replaces the stage video
-  const pv = () => app.inject({ url: '/api/admin/state', headers: h }).then((r) => r.json().panelVideo);
+  const pv = () => app.inject({ url: '/api/admin/state', headers: h }).then((r) => r.json().channels.juegos);
   assert.deepEqual((await pv()).files.map((f) => [f.file, f.name]), [[a.video, 'Institucional'], [b.video, 'Clientes']]);
   assert.equal((await pv()).current, a.video); // the first upload is the default loop video
   assert.equal((await live(app)).panelVideo, null); // off until the admin turns it on
@@ -168,5 +168,44 @@ test('panel videos: upload several, loop one or play all, video mode blocks play
   assert.equal((await live(app)).panelVideo, null);
   assert.equal((await post(app, '/api/attempts', { session, game: 'distinto' })).statusCode, 200);
   rmSync(join(MEDIA_DIR, a.video.slice(6)), { force: true });
+  await app.close();
+});
+
+test('channels: a screen opened with ?canal= plays its own videos or, switched off from the admin, the games', async () => {
+  const { app, h } = await adminApp();
+  const { existsSync } = await import('node:fs');
+  const up = (channel, name) => app.inject({ method: 'POST', url: `/api/admin/media?target=panel&channel=${channel}&name=${name}`, payload: fakeMp4(), headers: { ...h, 'content-type': 'video/mp4' } });
+  const liveOf = async (canal) => (await app.inject(`/api/live?screenId=screen-${canal}-1&canal=${canal}`)).json();
+  const ch = async () => (await app.inject({ url: '/api/admin/state', headers: h })).json().channels;
+
+  const made = await post(app, '/api/admin/channels', { id: 'redcarpet', name: 'Red carpet' }, h);
+  assert.equal(made.statusCode, 200);
+  assert.deepEqual(Object.keys(await ch()), ['juegos', 'redcarpet']);
+  assert.equal((await post(app, '/api/admin/channels', { id: 'redcarpet', name: 'Otra' }, h)).statusCode, 409);
+  assert.equal((await post(app, '/api/admin/channels', { id: 'Red Carpet!', name: 'x' }, h)).statusCode, 400);
+  assert.equal((await up('nope', 'x')).statusCode, 400); // unknown channel
+
+  const v = (await up('redcarpet', 'Alfombra')).json();
+  assert.deepEqual((await liveOf('redcarpet')).panelVideo, { mode: 'loop', files: [v.video] }); // a new channel shows its videos right away
+  assert.equal((await liveOf('juegos')).panelVideo, null); // the game panels are not touched
+  assert.equal((await app.inject('/api/live')).json().panelVideo, null); // no ?canal= is the games channel
+  assert.equal((await app.inject({ url: '/api/admin/state', headers: h })).json().screens.find((x) => x.id === 'screen-redcarpet-1').channel, 'redcarpet');
+
+  const g = app.db.prepare('SELECT name, email FROM guest WHERE id = 1').get();
+  const { ticketToken } = (await post(app, '/api/register', g)).json();
+  const { pin } = (await app.inject('/api/ticket/' + ticketToken)).json();
+  const { session } = (await post(app, '/api/login', { pin, screenId: 'screen-redcarpet-1' })).json();
+  const attempt = (canal) => post(app, '/api/attempts', { session, game: 'distinto', canal });
+  assert.equal((await attempt('redcarpet')).json().error, 'game_unavailable'); // that screen is showing videos
+
+  assert.equal((await put(app, '/api/admin/panel-video', { channel: 'redcarpet', on: false }, h)).statusCode, 200); // "now show the games there"
+  assert.equal((await liveOf('redcarpet')).panelVideo, null);
+  assert.equal((await attempt('redcarpet')).statusCode, 200);
+
+  assert.equal((await app.inject({ method: 'DELETE', url: '/api/admin/channels/juegos', headers: h })).statusCode, 400); // the games channel always exists
+  assert.equal((await app.inject({ method: 'DELETE', url: '/api/admin/channels/redcarpet', headers: h })).statusCode, 200);
+  assert.equal(existsSync(join(MEDIA_DIR, v.video.slice(6))), false); // its videos go with it
+  assert.deepEqual(Object.keys(await ch()), ['juegos']);
+  assert.equal((await liveOf('redcarpet')).panelVideo, null); // a screen left on a deleted channel falls back to the games
   await app.close();
 });

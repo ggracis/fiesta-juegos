@@ -176,14 +176,14 @@ export function buildApp(dbPath = DB_PATH, csvPath = CSV_PATH, opts: { adminPass
 
   const isTester = (guestId: number | string) => !!(db.prepare('SELECT tester FROM guest WHERE id = ?').get(guestId) as { tester: number } | undefined)?.tester;
   app.post('/api/attempts', {
-    schema: { body: { type: 'object', required: ['session', 'game'], additionalProperties: false, properties: { session: { type: 'string' }, game: { type: 'string' } } } },
+    schema: { body: { type: 'object', required: ['session', 'game'], additionalProperties: false, properties: { session: { type: 'string' }, game: { type: 'string' }, canal: { type: 'string', maxLength: 30 } } } },
   }, async (req, reply) => {
-    const { session, game } = req.body as { session: string; game: string };
+    const { session, game, canal } = req.body as { session: string; game: string; canal?: string };
     const guestId = guestOf(session);
     if (!guestId) return reply.code(401).send({ error: 'bad_session' });
     const cfg = state.gameConfig(game);
     if (!cfg) return reply.code(400).send({ error: 'unknown_game' });
-    if (!cfg.ready || !cfg.enabled || state.settings().paused || state.videoMode()) return reply.code(409).send({ error: 'game_unavailable' }); // video mode blocks play like a pause
+    if (!cfg.ready || !cfg.enabled || state.settings().paused || state.videoMode(canal)) return reply.code(409).send({ error: 'game_unavailable' }); // video mode blocks play like a pause
     // no await between the count and the insert below: sync sqlite makes this race-free
     // counts unfinished attempts too, so abandoning a game doesn't grant a retry
     const { n } = db.prepare('SELECT COUNT(*) AS n FROM attempt WHERE guest_id = ? AND game = ?').get(guestId, game) as { n: number };
@@ -285,12 +285,13 @@ export function buildApp(dbPath = DB_PATH, csvPath = CSV_PATH, opts: { adminPass
   };
 
   app.get('/api/live', async (req) => {
-    const q = req.query as { screenId?: string; game?: string; session?: string };
+    const q = req.query as { screenId?: string; game?: string; session?: string; canal?: string };
+    const canal = typeof q.canal === 'string' && /^[a-z0-9-]{1,30}$/.test(q.canal) ? q.canal : 'juegos';
     const now = Date.now();
     if (typeof q.screenId === 'string' && q.screenId.length >= 8 && q.screenId.length <= 64) {
       const game = typeof q.game === 'string' && q.game ? q.game.slice(0, 32) : 'menu';
       db.prepare('DELETE FROM screen WHERE last_seen < ?').run(now - 3600_000);
-      db.prepare('INSERT INTO screen(id, last_seen, game) VALUES (?,?,?) ON CONFLICT(id) DO UPDATE SET last_seen = excluded.last_seen, game = excluded.game').run(q.screenId, now, game);
+      db.prepare('INSERT INTO screen(id, last_seen, game, channel) VALUES (?,?,?,?) ON CONFLICT(id) DO UPDATE SET last_seen = excluded.last_seen, game = excluded.game, channel = excluded.channel').run(q.screenId, now, game, canal);
     }
     const settings = state.settings();
     const guestId = q.session ? guestOf(q.session) : undefined;
@@ -304,7 +305,7 @@ export function buildApp(dbPath = DB_PATH, csvPath = CSV_PATH, opts: { adminPass
       ? { id: r.id, name: r.name, prize: r.prize ?? '', drawnAt: r.drawn_at, showSeconds: settings.raffleShowSeconds } : null;
     // serverNow lets panels sync the raffle show to the server clock.
     return { paused: settings.paused, transition: { on: settings.transition, text: settings.transitionText }, raffleMode: settings.raffleMode, games, raffle, stage: state.stageView(), serverNow: Date.now(),
-      panelVideo: state.videoMode() ? (({ mode, current, files }) => ({ mode, files: mode === 'loop' ? [current ?? files[0].file] : files.map((f) => f.file) }))(state.panelVideo()) : null,
+      panelVideo: state.videoMode(canal) ? (({ mode, current, files }) => ({ mode, files: mode === 'loop' ? [current ?? files[0].file] : files.map((f) => f.file) }))(state.channels()[canal]) : null,
       leaderboard: boards(games.map((g) => g.id), now) };
   });
 

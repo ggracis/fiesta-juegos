@@ -65,6 +65,7 @@ export function openDb(file: string, csvPath: string) {
     -- Old PIN/QR/ticket of a deleted duplicate, now pointing at the guest that stayed.
     CREATE TABLE IF NOT EXISTS token_alias(pin TEXT NOT NULL UNIQUE, ticket_token TEXT NOT NULL UNIQUE, checkin_token TEXT NOT NULL UNIQUE, guest_id INTEGER NOT NULL REFERENCES guest(id));
   `);
+  addColumn(db, 'screen', 'channel', "TEXT NOT NULL DEFAULT 'juegos'"); // video channel the panel follows (?canal=)
   addColumn(db, 'raffle', 'sample', 'TEXT'); // legacy: names the old reel cycled; no longer written (panels now scramble letters)
   addColumn(db, 'raffle', 'prize', 'TEXT'); // optional prize name shown on the stage winner plate
   addColumn(db, 'raffle', 'voided_at', 'INTEGER'); // winner absent: the draw is void, the guest stays out of later draws and the prize is free again
