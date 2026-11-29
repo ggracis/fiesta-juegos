@@ -123,6 +123,19 @@
         <label for="trans-text">Texto del mensaje</label>
         <div class="row"><input id="trans-text" maxlength="200"><button class="b" id="trans-save" type="button">Guardar</button></div>
       </div>
+      <div class="card"><h2>Videos en las pantallas de juegos</h2>
+        <label class="sw"><input type="checkbox" id="pv-on"> <span>Modo video: las pantallas de juegos pasan los videos y no se puede jugar</span></label>
+        <div class="row">
+          <label class="sw"><input type="radio" name="pv-mode" value="loop"> <span>Un video en loop</span></label>
+          <label class="sw"><input type="radio" name="pv-mode" value="playlist"> <span>Todos en orden (playlist)</span></label>
+        </div>
+        <ol id="pv-list" class="pv-list"></ol>
+        <p class="muted" id="pv-empty">Todavía no hay videos. Subí uno o más MP4 (hasta 500 MB cada uno).</p>
+        <div class="row"><input type="file" id="pv-file" accept="video/mp4"><input id="pv-name" maxlength="120" placeholder="Nombre (opcional)"><button class="b primary" id="pv-upload" type="button">Subir video</button></div>
+        <progress id="pv-progress" max="100" value="0" hidden></progress>
+        <p class="muted" id="pv-msg" aria-live="polite"></p>
+        <p class="muted">Los videos se pasan sin sonido. Si hay alguien jugando, termina su partida antes de que arranque el video.</p>
+      </div>
       <div class="card"><h2>Juegos activos</h2><div id="live-games"></div><p class="muted" id="left-note"></p></div>
       <div class="card"><h2>Pantallas</h2>
         <div class="scroll"><table><thead><tr><th>Pantalla</th><th>Juego</th><th>Visto</th><th>Estado</th></tr></thead><tbody id="screens"></tbody></table></div>

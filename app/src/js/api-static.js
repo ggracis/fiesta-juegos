@@ -112,6 +112,7 @@ export const adminLogout = unavailable;
 export const adminMe = unavailable;
 export const adminState = unavailable;
 export const adminSettings = unavailable;
+export const adminPanelVideo = unavailable;
 export const adminGame = unavailable;
 export const adminContent = unavailable;
 export const adminImportContent = unavailable;

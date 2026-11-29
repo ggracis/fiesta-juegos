@@ -55,6 +55,7 @@ export const adminLogout = () => call('api/admin/logout', undefined, 'POST');
 export const adminMe = () => call('api/admin/me');
 export const adminState = () => call('api/admin/state');
 export const adminSettings = (patch) => call('api/admin/settings', patch, 'PUT');
+export const adminPanelVideo = (patch) => call('api/admin/panel-video', patch, 'PUT');
 export const adminGame = (id, patch) => call('api/admin/games/' + e(id), patch, 'PUT');
 export const adminContent = (kind) => call('api/admin/content/' + e(kind));
 export const adminImportContent = (kind, csvText) => call(`api/admin/content/${e(kind)}/import`, csvText);
@@ -94,9 +95,10 @@ export const adminUploadImage = async (file) => {
   return d;
 };
 // fetch has no upload progress: XHR streams the file as the raw body (no 8 s timeout, a video takes a while).
-export const adminUploadMedia = (file, onProgress) => new Promise((resolve, reject) => {
+// opts.target 'panel' + opts.name: a video for the game panels' video mode instead of the stage video.
+export const adminUploadMedia = (file, onProgress, opts = {}) => new Promise((resolve, reject) => {
   const x = new XMLHttpRequest();
-  x.open('POST', base + 'api/admin/media');
+  x.open('POST', base + 'api/admin/media' + (opts.target ? '?' + new URLSearchParams(opts) : ''));
   x.setRequestHeader('content-type', 'video/mp4');
   x.upload.onprogress = (ev) => { if (ev.lengthComputable) onProgress?.(ev.loaded / ev.total); };
   x.onerror = () => reject(Object.assign(new Error('network'), { code: 'network' }));

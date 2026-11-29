@@ -115,7 +115,7 @@ export function registerAdmin(app: FastifyInstance, db: DatabaseSync, state: Sta
     const now = Date.now();
     const screens = (db.prepare('SELECT id, game, last_seen FROM screen ORDER BY last_seen DESC LIMIT 100').all() as { id: string; game: string; last_seen: number }[])
       .map((s) => ({ id: s.id, game: s.game, lastSeen: s.last_seen, online: now - s.last_seen <= ONLINE_MS }));
-    return { settings, games: state.allGames(), screens, pendingVerifications, prizes: { stock: settings.prizeStock, won, delivered: count('prize_delivered_at'), left: settings.prizeStock - won } };
+    return { settings, panelVideo: state.panelVideo(), games: state.allGames(), screens, pendingVerifications, prizes: { stock: settings.prizeStock, won, delivered: count('prize_delivered_at'), left: settings.prizeStock - won } };
   });
 
   app.put('/api/admin/settings', {
@@ -713,7 +713,9 @@ export function registerAdmin(app: FastifyInstance, db: DatabaseSync, state: Sta
   // Stage video upload: the raw MP4 is the body (video/mp4), streamed to data/media and served at /media/. The stage video points at it right away.
   const MAX_MEDIA = 500 * 1024 * 1024;
   app.addContentTypeParser('video/mp4', (_req, payload, done) => done(null, payload));
-  app.post('/api/admin/media', { ...admin, bodyLimit: MAX_MEDIA }, async (req, reply) => {
+  // ?target=panel: a video for the game panels' video mode (kept in a list, named by `name`) instead of the stage video.
+  app.post('/api/admin/media', { ...admin, bodyLimit: MAX_MEDIA, schema: { querystring: { type: 'object', additionalProperties: false, properties: {
+    target: { enum: ['stage', 'panel'] }, name: { type: 'string', maxLength: 120 } } } } }, async (req, reply) => {
     const bad = (code: number, error: string) => reply.code(code).header('connection', 'close').send({ error });
     const body = req.body as Readable | undefined;
     if (!/^video\/mp4\b/i.test(req.headers['content-type'] ?? '')) return bad(415, 'mp4_required'); // Fastify's built-in text/plain parser also lands here
@@ -736,8 +738,33 @@ export function registerAdmin(app: FastifyInstance, db: DatabaseSync, state: Sta
     if (notMp4 || head.length < 12) { rmSync(tmp, { force: true }); return bad(400, 'invalid_mp4'); }
     renameSync(tmp, join(MEDIA_DIR, name));
     const video = 'media/' + name;
-    state.tx(() => { state.setSetting('stage', { ...state.stage(), video, at: Date.now() }); audit(roleIn(req), 'media_upload', { file: name, size }); });
+    const q = req.query as { target?: string; name?: string };
+    state.tx(() => {
+      if (q.target === 'panel') {
+        const pv = state.panelVideo();
+        state.setSetting('panelVideo', { ...pv, current: pv.current ?? video, files: [...pv.files, { file: video, name: (q.name ?? '').trim() || name }] });
+      } else state.setSetting('stage', { ...state.stage(), video, at: Date.now() });
+      audit(roleIn(req), 'media_upload', { file: name, size, target: q.target ?? 'stage' });
+    });
     return { video, size };
+  });
+  // Panel video mode: on/off, loop one video or play the list, reorder/rename/remove (a removed file is deleted unless the stage uses it).
+  app.put('/api/admin/panel-video', { ...admin, schema: { body: { type: 'object', additionalProperties: false, minProperties: 1, properties: {
+    on: { type: 'boolean' }, mode: { enum: ['loop', 'playlist'] }, current: { type: 'string', maxLength: 200 },
+    files: { type: 'array', maxItems: 50, items: { anyOf: [{ type: 'string', maxLength: 200 }, { type: 'object', additionalProperties: false, required: ['file'], properties: {
+      file: { type: 'string', maxLength: 200 }, name: { type: 'string', maxLength: 120 } } }] } } } } } }, async (req, reply) => {
+    const p = req.body as { on?: boolean; mode?: 'loop' | 'playlist'; current?: string; files?: (string | { file: string; name?: string })[] };
+    const pv = state.panelVideo(), known = new Map(pv.files.map((f) => [f.file, f]));
+    const files = p.files ? p.files.map((x) => typeof x === 'string' ? { file: x } : x) : pv.files;
+    if (files.some((f) => !known.has(f.file))) return reply.code(400).send({ error: 'unknown_video' });
+    const next = { ...pv, ...(p.on !== undefined ? { on: p.on } : {}), ...(p.mode ? { mode: p.mode } : {}),
+      files: files.map((f) => ({ file: f.file, name: (f as { name?: string }).name?.trim() || known.get(f.file)!.name })) };
+    if (p.current !== undefined && !next.files.some((f) => f.file === p.current)) return reply.code(400).send({ error: 'unknown_video' });
+    next.current = p.current ?? (next.files.some((f) => f.file === pv.current) ? pv.current : next.files[0]?.file ?? null);
+    const gone = pv.files.filter((f) => !next.files.some((n) => n.file === f.file) && f.file !== state.stage().video);
+    state.tx(() => { state.setSetting('panelVideo', next); audit(roleIn(req), 'panel_video', { ...p, removed: gone.map((f) => f.file) }); });
+    for (const f of gone) rmSync(join(MEDIA_DIR, f.file.replace(/^media\//, '')), { force: true });
+    return next;
   });
   // Speaker photo upload: raw JPEG/PNG/WebP body (up to 8 MB), stored next to the videos. Unlike the video it does not touch the stage.
   const MAX_IMAGE = 8 * 1024 * 1024;

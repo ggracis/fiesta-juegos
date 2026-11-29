@@ -135,3 +135,38 @@ test('prize winners: game and raffle prizes, voided excluded, delivery and CSV',
   assert.ok(!csv.body.includes('Tablet'));
   await app.close();
 });
+
+test('panel videos: upload several, loop one or play all, video mode blocks play, removing a video deletes its file', async () => {
+  const { app, h } = await adminApp();
+  const { existsSync } = await import('node:fs');
+  const up = (name) => app.inject({ method: 'POST', url: '/api/admin/media?target=panel&name=' + encodeURIComponent(name), payload: fakeMp4(), headers: { ...h, 'content-type': 'video/mp4' } });
+  const stageBefore = (await live(app)).stage.video;
+  const a = (await up('Institucional')).json(), b = (await up('Clientes')).json();
+  assert.equal((await live(app)).stage.video, stageBefore); // a panel video never replaces the stage video
+  const pv = () => app.inject({ url: '/api/admin/state', headers: h }).then((r) => r.json().panelVideo);
+  assert.deepEqual((await pv()).files.map((f) => [f.file, f.name]), [[a.video, 'Institucional'], [b.video, 'Clientes']]);
+  assert.equal((await pv()).current, a.video); // the first upload is the default loop video
+  assert.equal((await live(app)).panelVideo, null); // off until the admin turns it on
+
+  assert.equal((await put(app, '/api/admin/panel-video', { on: true, mode: 'loop', current: b.video }, h)).statusCode, 200);
+  assert.deepEqual((await live(app)).panelVideo, { mode: 'loop', files: [b.video] });
+  const g = app.db.prepare('SELECT name, email FROM guest WHERE id = 1').get();
+  const { ticketToken } = (await post(app, '/api/register', g)).json();
+  const { pin } = (await app.inject('/api/ticket/' + ticketToken)).json();
+  const { session } = (await post(app, '/api/login', { pin, screenId: 'screen-video-1' })).json();
+  assert.equal((await post(app, '/api/attempts', { session, game: 'distinto' })).json().error, 'game_unavailable');
+
+  await put(app, '/api/admin/panel-video', { mode: 'playlist', files: [b.video, a.video] }, h); // reordered
+  assert.deepEqual((await live(app)).panelVideo, { mode: 'playlist', files: [b.video, a.video] });
+  for (const bad of [{ current: 'media/nope.mp4' }, { files: ['media/nope.mp4'] }, { mode: 'shuffle' }]) {
+    assert.equal((await put(app, '/api/admin/panel-video', bad, h)).statusCode, 400, JSON.stringify(bad));
+  }
+  await put(app, '/api/admin/panel-video', { files: [a.video] }, h); // b removed: its file goes, the loop falls back to a
+  assert.equal(existsSync(join(MEDIA_DIR, b.video.slice(6))), false);
+  assert.deepEqual([(await pv()).current, (await live(app)).panelVideo.files], [a.video, [a.video]]);
+  await put(app, '/api/admin/panel-video', { on: false }, h);
+  assert.equal((await live(app)).panelVideo, null);
+  assert.equal((await post(app, '/api/attempts', { session, game: 'distinto' })).statusCode, 200);
+  rmSync(join(MEDIA_DIR, a.video.slice(6)), { force: true });
+  await app.close();
+});

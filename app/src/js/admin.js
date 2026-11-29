@@ -14,7 +14,7 @@ const seen = {};
 const changed = (k, v) => { const j = JSON.stringify(v); return seen[k] !== j && ((seen[k] = j), true); };
 
 const ERRORS = {
-  wrong_password: 'Contraseña incorrecta.', rate_limited: 'Demasiados intentos. Esperá un minuto.',
+  wrong_password: 'Contraseña incorrecta.', rate_limited: 'Demasiados intentos. Esperá un minuto.', unknown_video: 'Ese video ya no está en la lista. Recargá la página.',
   admin_disabled: 'El panel no está habilitado en el servidor.', network: 'Sin conexión con el servidor.',
   not_registered: 'Ese invitado todavía no confirmó su asistencia.', no_candidates: 'No quedan invitados acreditados para sortear.',
   unknown_game: 'Juego desconocido.', not_found: 'No encontrado.', csv_required: 'Seleccioná un archivo .xlsx o .csv.',
@@ -104,8 +104,9 @@ async function refresh() {
 function renderStrip() {
   if (!S?.settings) return;
   const { settings: st, prizes: p } = S;
-  $('strip').textContent = `Pausa: ${st.paused ? 'sí' : 'no'} · Modo sorteo: ${st.raffleMode ? 'sí' : 'no'} · LED: ${ST ? SCENE_LABELS[ST.scene] : '—'} · Premios: quedan ${p.left}`;
-  $('strip').className = 'strip' + (p.left <= 0 ? ' bad' : st.paused || p.left <= 5 ? ' warn' : '');
+  const video = S.panelVideo?.on && S.panelVideo.files.length;
+  $('strip').textContent = `Pausa: ${st.paused ? 'sí' : 'no'} · Modo video: ${video ? 'sí' : 'no'} · Modo sorteo: ${st.raffleMode ? 'sí' : 'no'} · LED: ${ST ? SCENE_LABELS[ST.scene] : '—'} · Premios: quedan ${p.left}`;
+  $('strip').className = 'strip' + (p.left <= 0 ? ' bad' : st.paused || video || p.left <= 5 ? ' warn' : '');
 }
 
 // One poll for every tab: the badge and the strip stay current everywhere.
@@ -144,8 +145,50 @@ async function select(tab) {
 const setting = (patch) => run(() => api.adminSettings(patch)).then((r) => { if (r) { Object.assign(S.settings, r); renderLive(); renderStrip(); } return r; });
 const saveGame = (id, patch) => run(() => api.adminGame(id, patch)).then(async (g) => { if (g) await refresh(); return g; });
 
+// MP4 upload with a progress bar, shared by the stage video and the panel videos. onDone returns the success message.
+async function uploadVideo(input, bar, msg, btn, opts, onDone) {
+  const f = input.files[0];
+  if (!f) return toast('Elegí primero un archivo MP4.', true);
+  if (f.size > 500 * 1024 * 1024) { msg.textContent = 'El archivo supera 500 MB.'; return toast(msg.textContent, true); }
+  btn.disabled = true; bar.hidden = false; bar.value = 0; msg.textContent = 'Subiendo… 0 %';
+  try {
+    const r = await api.adminUploadMedia(f, (p) => { bar.value = Math.round(p * 100); msg.textContent = `Subiendo… ${Math.round(p * 100)} %`; }, opts);
+    msg.textContent = `${onDone(r)} (${(r.size / 1e6).toFixed(1)} MB)`;
+    toast('Video subido'); input.value = '';
+  } catch (e) {
+    if (e.code === 'unauthorized') { toast('Sesión vencida', true); showLogin(); }
+    msg.textContent = e.code === 'unauthorized' ? '' : e.status === 413 || e.code === 'too_large' ? 'El archivo supera 500 MB.'
+      : e.code === 'invalid_mp4' ? 'El archivo no es un MP4 válido.' : e.code === 'network' ? 'Se cortó la conexión durante la subida. Intentalo de nuevo.' : 'No se pudo subir el video.';
+    if (msg.textContent) toast(msg.textContent, true);
+  } finally { btn.disabled = false; bar.hidden = true; }
+}
+
+// Game panels' video mode: list with order, loop choice and remove; every change is one PUT that returns the new state.
+const savePanelVideo = (patch) => run(() => api.adminPanelVideo(patch)).then((r) => { if (r) { S.panelVideo = r; renderPanelVideo(); renderStrip(); } return r; });
+function renderPanelVideo() {
+  const pv = S.panelVideo;
+  if (!pv || !changed('pv', pv)) return;
+  $('pv-on').checked = pv.on;
+  for (const r of document.querySelectorAll('input[name="pv-mode"]')) r.checked = r.value === pv.mode;
+  const list = $('pv-list'), files = pv.files.map((f) => f.file);
+  clear(list);
+  $('pv-empty').hidden = pv.files.length > 0;
+  pv.files.forEach((f, i) => {
+    const move = (d) => { const next = [...files]; [next[i], next[i + d]] = [next[i + d], next[i]]; savePanelVideo({ files: next }); };
+    const up = h('button', { className: 'b', type: 'button', title: 'Subir', disabled: i === 0 }, '▲'); up.onclick = () => move(-1);
+    const down = h('button', { className: 'b', type: 'button', title: 'Bajar', disabled: i === files.length - 1 }, '▼'); down.onclick = () => move(1);
+    const del = h('button', { className: 'b', type: 'button' }, 'Quitar');
+    del.onclick = () => { if (confirm(`¿Quitar «${f.name}»? Se borra el archivo del servidor.`)) savePanelVideo({ files: files.filter((x) => x !== f.file) }); };
+    const pick = h('input', { type: 'radio', name: 'pv-current', checked: f.file === pv.current, disabled: pv.mode !== 'loop', title: 'Usar este video en el loop' });
+    pick.onchange = () => savePanelVideo({ current: f.file });
+    const watch = h('a', { href: new URL(f.file, location.href).href, target: '_blank', rel: 'noopener' }, 'Ver');
+    list.append(h('li', {}, h('label', { className: 'pv-pick' }, pick, h('span', {}, f.name)), watch, up, down, del));
+  });
+}
+
 function renderLive() {
   const { settings, games, screens } = S;
+  renderPanelVideo();
   $('paused').checked = settings.paused;
   $('trans').checked = settings.transition;
   if (document.activeElement !== $('trans-text')) $('trans-text').value = settings.transitionText;
@@ -721,22 +764,17 @@ function initStage() {
     if (ambient.some((x) => x.length > 80)) return toast('Cada frase puede tener hasta 80 caracteres.', true);
     if (await run(() => api.adminSetStage({ ambient }))) { toast('Frases guardadas'); $('st-ambient').value = ambient.join('\n'); loadStage(); }
   };
-  $('st-upload').onclick = async () => {
-    const f = $('st-file').files[0], msg = $('st-upload-msg'), bar = $('st-progress'), b = $('st-upload');
-    if (!f) return toast('Elegí primero un archivo MP4.', true);
-    if (f.size > 500 * 1024 * 1024) { msg.textContent = 'El archivo supera 500 MB.'; return toast(msg.textContent, true); }
-    b.disabled = true; bar.hidden = false; bar.value = 0; msg.textContent = 'Subiendo… 0 %';
-    try {
-      const r = await api.adminUploadMedia(f, (p) => { bar.value = Math.round(p * 100); msg.textContent = `Subiendo… ${Math.round(p * 100)} %`; });
-      msg.textContent = `Video subido (${(r.size / 1e6).toFixed(1)} MB) y puesto en la escena de video.`;
-      toast('Video subido'); $('st-video').value = r.video; $('st-file').value = ''; loadStage();
-    } catch (e) {
-      if (e.code === 'unauthorized') { toast('Sesión vencida', true); showLogin(); }
-      msg.textContent = e.code === 'unauthorized' ? '' : e.status === 413 || e.code === 'too_large' ? 'El archivo supera 500 MB.'
-        : e.code === 'invalid_mp4' ? 'El archivo no es un MP4 válido.' : e.code === 'network' ? 'Se cortó la conexión durante la subida. Intentalo de nuevo.' : 'No se pudo subir el video.';
-      if (msg.textContent) toast(msg.textContent, true);
-    } finally { b.disabled = false; bar.hidden = true; }
+  $('pv-on').onchange = (e) => {
+    const on = e.target.checked;
+    if (on && !S.panelVideo.files.length) { e.target.checked = false; return toast('Primero subí al menos un video.', true); }
+    if (on && !confirm('¿Pasar los videos en las pantallas de juegos? Nadie va a poder jugar hasta que lo apagues.')) { e.target.checked = false; return; }
+    savePanelVideo({ on }).then((r) => { if (!r) { seen.pv = ''; renderPanelVideo(); } });
   };
+  for (const r of document.querySelectorAll('input[name="pv-mode"]')) r.onchange = () => savePanelVideo({ mode: r.value });
+  $('pv-upload').onclick = () => uploadVideo($('pv-file'), $('pv-progress'), $('pv-msg'), $('pv-upload'), { target: 'panel', name: $('pv-name').value.trim() },
+    () => { $('pv-name').value = ''; refresh().then(() => { seen.pv = ''; renderPanelVideo(); }); return 'Video subido y agregado a la lista.'; });
+  $('st-upload').onclick = () => uploadVideo($('st-file'), $('st-progress'), $('st-upload-msg'), $('st-upload'), {},
+    (r) => { $('st-video').value = r.video; loadStage(); return 'Video subido y puesto en la escena de video.'; });
   $('st-save').onclick = async () => {
     const prizes = $('st-prize-list').value.split('\n').map((x) => x.trim()).filter(Boolean);
     if (prizes.some((x) => x.length > 80)) return toast('Cada premio puede tener hasta 80 caracteres.', true);

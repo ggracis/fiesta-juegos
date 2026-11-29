@@ -427,6 +427,7 @@ const gone = (s) => !!gameId && !s.games.some((g) => g.id === gameId);
 const blockReason = () => !liveState ? null
   : raffleOn || liveState.raffleMode ? 'Los sorteos están por comenzar. Esperá un momento.'
   : liveState.transition.on ? 'Hay un aviso en pantalla. Esperá un momento.'
+  : liveState.panelVideo ? 'Ahora se están pasando videos. Esperá un momento.'
   : liveState.paused ? 'Los juegos están en pausa. Esperá un momento.'
   : gone(liveState) ? 'Este juego no está disponible ahora. Esperá un momento.' : null;
 const showMsOf = (r) => Math.max(3, r.showSeconds || 15) * 1000;
@@ -443,9 +444,32 @@ function applyOverlays() {
   const trans = !mid && !plate && s.transition.on;
   if (trans) $('#ttext').textContent = s.transition.text || 'Un momento…';
   setOv('#ov-trans', trans);
-  const none = !mid && (s.paused || !s.games.length || gone(s));
+  const video = !mid && !plate && !trans && !!s.panelVideo;
+  panelVideo(video ? s.panelVideo : null);
+  const none = !mid && !video && (s.paused || !s.games.length || gone(s));
   setOv('#ov-pause', none && !plate && !trans); // stays under the stage iframe: only visible while it loads
   stageIdle(none); // alive through plate/transition overlays (they sit above it), gone when games return
+}
+
+// Admin video mode: one video in a loop, or the list in order (then from the start). Muted: browsers only autoplay silent video.
+// Restarts only when the mode or the list changes, never on every poll.
+let videoKey = '';
+function panelVideo(pv) {
+  const el = $('#ov-video');
+  if (!pv) {
+    if (videoKey) { el.pause(); el.removeAttribute('src'); el.load(); videoKey = ''; }
+    el.hidden = true;
+    return;
+  }
+  el.hidden = false;
+  const key = JSON.stringify(pv);
+  if (key === videoKey) return;
+  videoKey = key;
+  let i = 0;
+  const play = () => { el.src = new URL(pv.files[i], location.href).href; el.loop = pv.files.length === 1; el.muted = true; el.play().catch(() => {}); };
+  el.onended = () => { i = (i + 1) % pv.files.length; play(); };
+  el.onerror = () => { if (pv.files.length > 1) el.onended(); }; // a broken file skips to the next one
+  play();
 }
 
 // Nothing to play (paused, or no game enabled): the panel shows the stage animations, 16:9 (stage.html?format=panel), following /api/live like the LED wall.
@@ -457,7 +481,7 @@ function stageIdle(on) {
   if (!on) { idleFrame?.remove(); idleFrame = null; return; }
   if (idleFrame) return;
   idleFrame = Object.assign(stageFrame(), { id: 'ov-stage' });
-  $('#ov-trans').before(idleFrame);
+  $('#ov-video').before(idleFrame); // under the video mode and the overlays
 }
 // Loaded once off-screen so the service worker caches the idle screen (page, fonts, art) before an internet drop.
 function warmStage() {

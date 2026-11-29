@@ -26,6 +26,7 @@ export const adminLogout = call('adminLogout');
 export const adminMe = call('adminMe');
 export const adminState = call('adminState');
 export const adminSettings = call('adminSettings');
+export const adminPanelVideo = call('adminPanelVideo');
 export const adminGame = call('adminGame');
 export const adminContent = call('adminContent');
 export const adminImportContent = call('adminImportContent');

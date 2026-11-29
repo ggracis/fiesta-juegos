@@ -21,6 +21,10 @@ export function makeState(db: DatabaseSync) {
     raffleShowSeconds: Number(getSetting('raffleShowSeconds')) || 15,
     raffleMode: !!getSetting('raffleMode'),
   });
+  // Videos for the 16:9 game panels. While `on`, panels show them full screen and nobody can start a game.
+  type PanelVideo = { on: boolean; mode: 'loop' | 'playlist'; current: string | null; files: { file: string; name: string }[] };
+  const panelVideo = (): PanelVideo => ({ on: false, mode: 'loop', current: null, files: [], ...getSetting('panelVideo') });
+  const videoMode = () => { const v = panelVideo(); return v.on && v.files.length > 0; };
   // Round games are only ready with enough content to build rounds (same minimum as buildRounds),
   // so an empty bank never shows the game on a panel or burns an attempt.
   const hasContent = (id: string) =>
@@ -65,6 +69,6 @@ export function makeState(db: DatabaseSync) {
     db.exec('BEGIN IMMEDIATE');
     try { const r = fn(); db.exec('COMMIT'); return r; } catch (e) { db.exec('ROLLBACK'); throw e; }
   };
-  return { tx, getSetting, setSetting, settings, stage, stageView, gameConfig, allGames, checkinView };
+  return { tx, getSetting, setSetting, settings, stage, stageView, gameConfig, allGames, checkinView, panelVideo, videoMode };
 }
 export type State = ReturnType<typeof makeState>;

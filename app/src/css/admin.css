@@ -164,3 +164,8 @@ a.b { display: inline-flex; align-items: center; justify-self: start; text-decor
 @media (max-width: 900px) { .mixer { grid-template-columns: repeat(2, 1fr); } }
 @media (max-width: 560px) { .st-sprow { grid-template-columns: 1fr 1fr; } }
 #verif-n { margin: 0 0 0 10px; }
+.pv-list { margin: 12px 0; padding-left: 24px; }
+.pv-list li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 0; border-bottom: 1px solid var(--line, rgba(127, 127, 127, .25)); }
+.pv-pick { display: flex; flex: 1 1 220px; align-items: center; gap: 10px; margin: 0; font-weight: 600; }
+.pv-pick input { flex: none; width: 22px; height: 22px; margin: 0; }
+.pv-list li .b { min-width: 0; padding: 6px 12px; }

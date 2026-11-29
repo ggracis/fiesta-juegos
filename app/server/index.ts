@@ -183,7 +183,7 @@ export function buildApp(dbPath = DB_PATH, csvPath = CSV_PATH, opts: { adminPass
     if (!guestId) return reply.code(401).send({ error: 'bad_session' });
     const cfg = state.gameConfig(game);
     if (!cfg) return reply.code(400).send({ error: 'unknown_game' });
-    if (!cfg.ready || !cfg.enabled || state.settings().paused) return reply.code(409).send({ error: 'game_unavailable' });
+    if (!cfg.ready || !cfg.enabled || state.settings().paused || state.videoMode()) return reply.code(409).send({ error: 'game_unavailable' }); // video mode blocks play like a pause
     // no await between the count and the insert below: sync sqlite makes this race-free
     // counts unfinished attempts too, so abandoning a game doesn't grant a retry
     const { n } = db.prepare('SELECT COUNT(*) AS n FROM attempt WHERE guest_id = ? AND game = ?').get(guestId, game) as { n: number };
@@ -304,6 +304,7 @@ export function buildApp(dbPath = DB_PATH, csvPath = CSV_PATH, opts: { adminPass
       ? { id: r.id, name: r.name, prize: r.prize ?? '', drawnAt: r.drawn_at, showSeconds: settings.raffleShowSeconds } : null;
     // serverNow lets panels sync the raffle show to the server clock.
     return { paused: settings.paused, transition: { on: settings.transition, text: settings.transitionText }, raffleMode: settings.raffleMode, games, raffle, stage: state.stageView(), serverNow: Date.now(),
+      panelVideo: state.videoMode() ? (({ mode, current, files }) => ({ mode, files: mode === 'loop' ? [current ?? files[0].file] : files.map((f) => f.file) }))(state.panelVideo()) : null,
       leaderboard: boards(games.map((g) => g.id), now) };
   });
 
