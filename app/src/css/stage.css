@@ -134,6 +134,7 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #000; cursor
 .amb { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; opacity: 0; transition: opacity 2s var(--ease); }
 .amb.on { opacity: 1; }
 .amb > p { margin: 0; white-space: nowrap; }
+.amb [data-t] { color: var(--gold); } /* the admin's phrases are always gold, whichever moment shows them */
 .sky { position: absolute; inset: 0; }
 
 .lema { font: 600 150px/1.15 var(--display); color: var(--name); }
