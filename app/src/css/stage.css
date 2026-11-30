@@ -136,6 +136,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #000; cursor
 .amb > p { margin: 0; white-space: nowrap; }
 .amb [data-t] { color: var(--gold); } /* the admin's phrases are always gold, whichever moment shows them */
 .sky { position: absolute; inset: 0; }
+/* The text after a '|' in a phrase: a line below in the secondary style, rising in after the phrase. */
+.amb > .amb-sub { position: relative; margin-top: 40px; }
+.amb.run .amb-sub { animation: word 1.6s var(--ease) 1.4s both; }
 
 .lema { font: 600 150px/1.15 var(--display); color: var(--name); }
 .lema + .lema { color: var(--gold); }
@@ -237,5 +240,6 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: #000; cursor
   .petals, .sky, .noche .glint, .noche .motes { display: none; }
   .side.l .img, .noche .eye { animation: none; }
   .lema span { opacity: 1; }
+  .amb.run .amb-sub { animation: none; }
   .plate, .plate.on, .art, #wall { transition-duration: .01s; }
 }
