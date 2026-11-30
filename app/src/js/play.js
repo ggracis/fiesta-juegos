@@ -314,10 +314,10 @@ function showConfirm() {
   const fn = firstName(playerName);
   $('#avatar').innerHTML = mascot({ h: 350, shape: 'round', acc: 'hat' }) + '<b></b>';
   $('#avatar b').textContent = (fn[0] || '?').toUpperCase();
+  holaSplit?.revert(); holaSplit = null; // revert first: it restores the previous player's greeting
   $('#hola').textContent = `¡Hola, ${fn}!`;
   $('#full').textContent = `¿Sos ${cleanName(playerName)}?`;
   show('confirm');
-  holaSplit?.revert();
   holaSplit = SplitText.create('#hola', { type: 'chars' });
   gsap.from(holaSplit.chars, { scale: 0, y: 60, opacity: 0, duration: 0.5, ease: 'back.out(2.2)', stagger: 0.03 });
   gsap.from('#avatar', { scale: 0.4, y: 80, duration: 0.6, ease: 'back.out(1.8)' });
