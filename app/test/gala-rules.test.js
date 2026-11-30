@@ -45,6 +45,26 @@ test('a guest taken out of the raffles is never drawn', async () => {
   assert.equal((await post(app, '/api/admin/raffle', undefined, h)).statusCode, 200);
 });
 
+test('Huawei and h-partners emails never enter the raffle and show as out of it', async () => {
+  const { app, h } = await adminApp();
+  app.db.prepare("UPDATE guest SET email = 'ana@huawei.com' WHERE id = 1").run();
+  app.db.prepare("UPDATE guest SET email = 'Beto@H-Partners.com' WHERE id = 2").run();
+  for (const id of [1, 2, 3]) {
+    const g = app.db.prepare('SELECT name, email FROM guest WHERE id = ?').get(id);
+    await post(app, '/api/register', g);
+    await post(app, `/api/admin/guests/${id}/checkin`, undefined, h);
+  }
+  const list = (await app.inject({ url: '/api/admin/guests', headers: h })).json().guests;
+  assert.deepEqual([1, 2, 3].map((id) => list.find((x) => x.id === id).raffleOut), [true, true, false]);
+  const ids = [];
+  for (let i = 0; i < 3; i++) {
+    const d = await post(app, '/api/admin/raffle', undefined, h);
+    if (d.statusCode === 200) ids.push(app.db.prepare('SELECT guest_id FROM raffle WHERE id = ?').get(d.json().id).guest_id);
+    else assert.equal(d.json().error, 'no_candidates');
+  }
+  assert.deepEqual(ids, [3]);
+});
+
 test('revalidar: QR and PIN stop working until a verification approves the same ticket again', async () => {
   const { app, h } = await adminApp();
   const g = app.db.prepare('SELECT name, email FROM guest WHERE id = 1').get();

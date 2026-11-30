@@ -16,6 +16,8 @@ import type { State } from './state.ts';
 const normalize = (s: string) => nameTokens(s).join(' ');
 const SESSION_MS = 86_400_000;
 const ONLINE_MS = 15_000;
+// Huawei staff and partners (client request, gala day) are never in the raffle, whatever the per-guest switch says.
+const RAFFLE_OUT = "(raffle_out = 1 OR lower(email) LIKE '%@huawei.%' OR lower(email) LIKE '%@h-partners.%')";
 const sha = (s: string) => createHash('sha256').update(s).digest();
 // Quotes on ',' and ';' so one helper serves both the comma CSVs and the ';' guest export.
 const csvField = (v: unknown): string => {
@@ -176,7 +178,7 @@ export function registerAdmin(app: FastifyInstance, db: DatabaseSync, state: Sta
     const { q: rawQ = '', filter = 'all' } = req.query as { q?: string; filter?: keyof typeof FILTERS };
     const q = normalize(rawQ), mail = normEmail(rawQ);
     const rows = db.prepare(
-      `SELECT g.id, g.name, g.email, g.walk_in, g.raffle_out, r.on_hold, r.guest_id IS NOT NULL AS registered, r.pin, r.ticket_token, r.checked_in_at, r.prize_won_at, r.prize_delivered_at, r.dietary,
+      `SELECT g.id, g.name, g.email, g.walk_in, ${RAFFLE_OUT} AS raffle_out, r.on_hold, r.guest_id IS NOT NULL AS registered, r.pin, r.ticket_token, r.checked_in_at, r.prize_won_at, r.prize_delivered_at, r.dietary,
          (SELECT COUNT(*) FROM attempt a WHERE a.guest_id = g.id) AS attempts
        FROM guest g LEFT JOIN registration r ON r.guest_id = g.id`
     ).all() as any[];
@@ -589,7 +591,7 @@ export function registerAdmin(app: FastifyInstance, db: DatabaseSync, state: Sta
     const prize = (rawPrize ?? '').replace(/\s+/g, ' ').trim() || null;
     // Before event day nobody can be checked in: draws are rehearsals over every registration (wiped with /raffle/reset).
     const pool = db.prepare(
-      `SELECT guest_id FROM registration WHERE ${checkinOpen() ? 'checked_in_at IS NOT NULL AND ' : ''}on_hold = 0 AND guest_id NOT IN (SELECT guest_id FROM raffle) AND guest_id NOT IN (SELECT id FROM guest WHERE raffle_out = 1)`
+      `SELECT guest_id FROM registration WHERE ${checkinOpen() ? 'checked_in_at IS NOT NULL AND ' : ''}on_hold = 0 AND guest_id NOT IN (SELECT guest_id FROM raffle) AND guest_id NOT IN (SELECT id FROM guest WHERE ${RAFFLE_OUT})`
     ).all() as { guest_id: number }[];
     if (!pool.length) return reply.code(409).send({ error: 'no_candidates' });
     const pick = pool[randomInt(pool.length)].guest_id;
