@@ -111,6 +111,19 @@ test('sync: attempt beyond maxAttempts is recorded but flagged and never wins', 
   assert.equal(prizes(db), 0);
 });
 
+test('sync: a tester guest offline play is recorded but never wins or ranks', async () => {
+  const { app, db, h } = await staffApp();
+  await guest(app, 1);
+  db.prepare('UPDATE guest SET tester = 1 WHERE id = 1').run();
+  stock(db, 5);
+  const a = att(1);
+  const out = (await sync(app, [a, res(a.attemptId, 100)], h)).json().results;
+  assert.equal(out[1].prizeWon, false);
+  assert.equal(db.prepare('SELECT no_prize FROM attempt WHERE id = ?').get(a.attemptId).no_prize, 1);
+  assert.equal(prizes(db), 0);
+  assert.deepEqual((await app.inject('/api/live')).json().leaderboard.all, []);
+});
+
 test('sync: per-item errors do not abort the batch', async () => {
   const { app, h } = await staffApp();
   await guest(app, 1);

@@ -61,8 +61,9 @@ export function registerPanel(app: FastifyInstance, db: DatabaseSync, state: Sta
       if (have) return have.guest_id === it.guestId ? {} : { error: 'conflict' }; // resend: nothing to do
       const { n } = db.prepare('SELECT COUNT(*) AS n FROM attempt WHERE guest_id = ? AND game = ?').get(it.guestId, it.game) as { n: number };
       const over = n >= cfg.maxAttempts;
+      const tester = !!(db.prepare('SELECT tester FROM guest WHERE id = ?').get(it.guestId) as { tester: number } | undefined)?.tester;
       db.prepare('INSERT INTO attempt(id, guest_id, game, seed, started_at, offline, no_prize) VALUES (?,?,?,?,?,1,?)')
-        .run(it.attemptId, it.guestId, it.game, it.seed, Math.min(it.startedAt, Date.now()), over ? 1 : 0);
+        .run(it.attemptId, it.guestId, it.game, it.seed, Math.min(it.startedAt, Date.now()), over || tester ? 1 : 0); // tester: same rule as online, never wins or ranks
       return over ? { flagged: true } : {};
     });
   };
